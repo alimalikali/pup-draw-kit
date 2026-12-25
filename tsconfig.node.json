@@ -1,5 +1,12 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "lib": ["ES2023", "DOM"], "types": ["node"] },
-  "include": ["src/main", "src/preload", "src/shared", "tests", "*.config.ts"]
+  "include": [
+    "src/renderer/pup.d.ts",
+    "src/main",
+    "src/preload",
+    "src/shared",
+    "tests",
+    "*.config.ts"
+  ]
 }

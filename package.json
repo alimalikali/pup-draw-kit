@@ -25,9 +25,11 @@
     "format": "prettier --write .",
     "typecheck": "tsc -p tsconfig.engine.json && tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
     "test": "vitest run --coverage",
-    "test:e2e": "npm run build && playwright test",
+    "test:e2e": "npm run build && tests/e2e/run-x11.sh playwright test app",
     "check": "npm run lint && npm run typecheck && npm test",
-    "package": "npm run build && electron-builder --publish never"
+    "package": "npm run build && electron-builder --publish never",
+    "test:performance": "npm run build && tests/e2e/run-x11.sh playwright test performance",
+    "test:packaged": "node scripts/smokeTestPackage.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

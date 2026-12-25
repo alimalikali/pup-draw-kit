@@ -25,6 +25,8 @@ class Overlay {
     this.window = createWindow('overlay', {
       ...display.bounds,
       title: 'Pup Draw Kit overlay',
+      // A panel can take the keyboard without making macOS switch apps.
+      ...(process.platform === 'darwin' && { type: 'panel' }),
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
@@ -62,9 +64,26 @@ class Overlay {
   release(): void {
     if (this.window.isDestroyed()) return;
     this.window.setIgnoreMouseEvents(true);
-    if (this.status.isEmpty) this.window.hide();
-    else if (this.window.isVisible()) this.window.blur();
-    else this.window.showInactive();
+    const hadFocus = this.window.isFocused();
+    if (this.status.isEmpty) {
+      this.window.hide();
+    } else if (hadFocus && process.platform === 'linux') {
+      // X11 leaves the keyboard with a blurred window. Unmapping it hands focus back to the
+      // window that had it before.
+      this.window.hide();
+      this.#showClickThrough();
+    } else if (hadFocus) {
+      this.window.blur();
+    } else if (!this.window.isVisible()) {
+      this.#showClickThrough();
+    }
+  }
+
+  /** Showing a window resets its input region on X11, and setting the same value is ignored. */
+  #showClickThrough(): void {
+    this.window.showInactive();
+    this.window.setIgnoreMouseEvents(false);
+    this.window.setIgnoreMouseEvents(true);
   }
 }
 

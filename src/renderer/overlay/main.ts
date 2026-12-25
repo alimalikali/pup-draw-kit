@@ -171,6 +171,7 @@ window.addEventListener('contextmenu', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (state?.mode !== 'draw') return;
   const editor = currentEditor();
   const key = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey) {
