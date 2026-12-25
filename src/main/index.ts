@@ -8,6 +8,7 @@ import { SettingsStore } from './settingsStore';
 function restartInXwayland(args: string[]): void {
   // An AppImage unmounts its files on exit, so it has to be started again from the image itself.
   const execPath = process.env['APPIMAGE'];
+  app.releaseSingleInstanceLock();
   app.relaunch({ args, ...(execPath && { execPath }) });
   app.exit(0);
 }
@@ -38,7 +39,11 @@ function start(): void {
   });
 }
 
-const restartArguments = xwaylandArguments(process.platform, process.argv, process.env);
-if (restartArguments) restartInXwayland(restartArguments);
-else if (app.requestSingleInstanceLock()) start();
-else app.quit();
+// Ask for the lock first: a command sent to a running app then takes one start instead of two.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  const args = xwaylandArguments(process.platform, process.argv, process.env);
+  if (args) restartInXwayland(args);
+  else start();
+}

@@ -234,10 +234,10 @@ export class AppController {
   async #takeScreenshot(target: ScreenshotTarget): Promise<void> {
     if (this.#isTakingScreenshot) return;
     this.#isTakingScreenshot = true;
+    this.#toolbar.hide();
     try {
       const area = await this.#chooseArea(target);
       if (!area) return;
-      this.#toolbar.hide();
       await delay(REPAINT_MS);
       const image = await captureArea(area.display, area.rect);
       const png = new Uint8Array(image.toPNG());
@@ -339,7 +339,7 @@ export class AppController {
     }
     const window = createWindow('settings', {
       width: 560,
-      height: 640,
+      height: 720,
       title: 'Pup Draw Kit settings',
       resizable: false,
       maximizable: false,
