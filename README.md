@@ -74,6 +74,9 @@ runs through XWayland. Two things can differ from X11:
   have no AppArmor profile. Use the `.deb`, which installs one.
 - **The background is black instead of transparent.** Your desktop needs compositing. Turn it on in
   your window manager's settings, or run a compositor such as picom.
+- **A hotkey also triggers something else on Linux Mint.** The app can't detect a clash with
+  Cinnamon's own shortcuts, so no warning appears. The default hotkeys don't clash. If yours does,
+  pick another one in Settings.
 - **There is no tray icon on GNOME.** GNOME needs the AppIndicator extension for tray icons.
   Everything in the tray menu is also in the toolbar.
 
