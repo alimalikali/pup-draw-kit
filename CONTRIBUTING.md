@@ -38,5 +38,6 @@ A few rules keep it that way:
 
 Use [Conventional Commits](https://www.conventionalcommits.org), such as `fix(overlay): …`.
 
-To release, change `version` in `package.json`, commit, and push a matching tag such as `v0.2.0`. The
-release workflow builds the installers and publishes them as a pre-release.
+To release, change `version` in `package.json`, commit, and push a matching tag such as `v0.2.0`, or
+create that tag on GitHub's release page. The release workflow builds the installers and attaches them
+to the release. To build installers without releasing, run the workflow by hand.
