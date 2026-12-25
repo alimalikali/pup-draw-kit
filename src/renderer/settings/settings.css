@@ -1,0 +1,87 @@
+@import '../ui/theme.css';
+
+body {
+  margin: 0;
+  background: light-dark(#faf8f5, #1f1d1b);
+}
+
+main {
+  display: grid;
+  gap: 26px;
+  padding: 24px 28px 32px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 20px;
+}
+
+h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding-top: 12px;
+}
+
+.field__note {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.field__problem {
+  grid-column: 1 / -1;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.field__path {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.hotkey {
+  display: flex;
+  gap: 6px;
+}
+
+.control,
+select {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.control:hover {
+  background: var(--hover);
+}
+
+.hotkey .control:first-child {
+  min-width: 150px;
+}
+
+.control[data-recording] {
+  border-color: var(--accent);
+}
+
+code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-sunken);
+}

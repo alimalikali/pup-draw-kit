@@ -1,0 +1,96 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+body[data-board='white'] {
+  background: #fdfcfa;
+}
+
+body[data-board='black'] {
+  background: #1f2421;
+}
+
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+}
+
+#finished {
+  pointer-events: none;
+}
+
+#live {
+  cursor: crosshair;
+}
+
+body[data-tool='select'] #live {
+  cursor: default;
+}
+
+body[data-tool='text'] #live {
+  cursor: text;
+}
+
+body[data-tool='laser'] #live {
+  cursor: none;
+}
+
+.text-input {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1.5px dashed #f2762e;
+  outline-offset: 6px;
+  background: transparent;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+  user-select: text;
+}
+
+.region {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  background: rgb(0 0 0 / 35%);
+}
+
+.region[data-dragging] {
+  background: transparent;
+}
+
+.region__frame {
+  position: absolute;
+  outline: 1.5px solid #f2762e;
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 35%);
+}
+
+.region__hint {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #1f1d1b;
+  color: #f6f2ec;
+  font:
+    500 14px system-ui,
+    sans-serif;
+}
+
+.region[data-dragging] .region__hint {
+  display: none;
+}
