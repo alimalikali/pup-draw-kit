@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#fffdfa, #262321);
+  --surface-sunken: light-dark(#f1ece5, #1b1917);
+  --border: light-dark(#ddd4c8, #423c37);
+  --text: light-dark(#2b2622, #f3ede5);
+  --text-muted: light-dark(#6d645b, #b0a59a);
+  --hover: light-dark(#f1ebe3, #36312d);
+  --accent: #d9601b;
+  --on-accent: #ffffff;
+  --danger: light-dark(#b3261e, #ff8a7a);
+  --focus: light-dark(#a8440c, #ffab7a);
+  font:
+    14px/1.45 system-ui,
+    'Segoe UI',
+    Ubuntu,
+    Cantarell,
+    sans-serif;
+  color: var(--text);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
