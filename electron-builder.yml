@@ -1,0 +1,47 @@
+appId: io.github.alimalikali.PupDrawKit
+productName: Pup Draw Kit
+copyright: Copyright © 2026 Ali Malik
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+artifactName: pup-draw-kit-${version}-${os}-${arch}.${ext}
+electronLanguages: [en, en-US]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  resetAdHocDarwinSignature: true
+linux:
+  target: [AppImage, deb]
+  category: Graphics
+  icon: build/icon.png
+  executableName: pup-draw-kit
+  maintainer: Ali Malik <120954882+alimalikali@users.noreply.github.com>
+  synopsis: Draw over anything on your screen
+  syncDesktopName: true
+  # Saves the restart that switches a Wayland session to XWayland.
+  executableArgs: [--ozone-platform=x11]
+win:
+  target: nsis
+  icon: build/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  icon: build/icon.png
+  category: public.app-category.productivity
+  # There is no signing certificate, so the app gets an ad-hoc signature.
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    LSUIElement: true
+    NSScreenCaptureUsageDescription: Pup Draw Kit captures the screen when you take a screenshot.
+publish: null
