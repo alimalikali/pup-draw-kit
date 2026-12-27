@@ -1,5 +1,12 @@
-import type { Editor, Point, Shape } from '../../engine';
-import { drawAdornments, drawEphemeral, drawLaserDot, drawShape } from '../../engine';
+import type { Editor, Point, Shape, TextRequest } from '../../engine';
+import {
+  drawAdornments,
+  drawEphemeral,
+  drawLaserDot,
+  drawShape,
+  isBox,
+  withLabel,
+} from '../../engine';
 
 class Layer {
   readonly context: CanvasRenderingContext2D;
@@ -30,7 +37,8 @@ export class Stage {
   readonly #live: Layer;
   #isFinishedStale = true;
   #frame = 0;
-  hiddenShape: string | null = null;
+  /** The text field shows this text, so the canvas leaves it out. */
+  edited: TextRequest | null = null;
   laserAt: Point | null = null;
 
   constructor(
@@ -71,15 +79,20 @@ export class Stage {
     this.repaintLive();
   }
 
+  #withoutEditedText(shape: Shape): Shape | null {
+    const { edited } = this;
+    if (edited?.type === 'text') return edited.existing?.id === shape.id ? null : shape;
+    return edited?.shape.id === shape.id && isBox(shape) ? withLabel(shape, '') : shape;
+  }
+
   #paint(): void {
     const editor = this.currentEditor();
     if (this.#isFinishedStale) {
       this.#isFinishedStale = false;
       this.#finished.clear();
       for (const shape of editor.staticShapes()) {
-        if (shape.id !== this.hiddenShape) {
-          drawShape(this.#finished.context, shape, editor.lookup);
-        }
+        const visible = this.#withoutEditedText(shape);
+        if (visible) drawShape(this.#finished.context, visible, editor.lookup);
       }
     }
     const { context } = this.#live;

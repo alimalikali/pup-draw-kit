@@ -59,6 +59,12 @@ body[data-tool='laser'] #live {
   user-select: text;
 }
 
+.text-input--label {
+  outline: none;
+  text-align: center;
+  white-space: pre-wrap;
+}
+
 .region {
   position: fixed;
   inset: 0;

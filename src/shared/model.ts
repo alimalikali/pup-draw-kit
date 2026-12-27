@@ -20,6 +20,8 @@ export interface Settings {
   /** Null means the system's Pictures folder. */
   readonly screenshotFolder: string | null;
   readonly fadeSeconds: number;
+  /** Set after the first time someone starts and stops drawing. Until then a hint shows how. */
+  readonly knowsBasics: boolean;
   readonly toolbar: {
     readonly orientation: Orientation;
     readonly collapsed: boolean;
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   screenshotFolder: null,
   fadeSeconds: 3,
+  knowsBasics: false,
   toolbar: { orientation: 'horizontal', collapsed: false, position: null },
 };
 
@@ -47,6 +50,10 @@ export interface AppState {
   readonly board: Board;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  /** True while something is being drawn or typed. */
+  readonly isBusy: boolean;
+  readonly hasDiagram: boolean;
+  readonly knowsBasics: boolean;
   readonly fadeSeconds: number;
   readonly orientation: Orientation;
   readonly collapsed: boolean;
@@ -61,6 +68,10 @@ export type AppCommand =
   | { readonly type: 'set-tool'; readonly tool: ToolId }
   | { readonly type: 'set-style'; readonly style: Partial<Style> }
   | { readonly type: 'set-board'; readonly board: Board }
+  /** Switches between the screen and the board that was used last. */
+  | { readonly type: 'toggle-board' }
+  /** Copies connected shapes as Mermaid text. */
+  | { readonly type: 'copy-diagram' }
   | { readonly type: 'undo' }
   | { readonly type: 'redo' }
   | { readonly type: 'clear' }
@@ -72,7 +83,7 @@ export type AppCommand =
   | { readonly type: 'open-settings' }
   | { readonly type: 'quit' };
 
-export type OverlayAction = 'undo' | 'redo' | 'clear' | 'cancel' | 'select-region';
+export type OverlayAction = 'undo' | 'redo' | 'clear' | 'cancel' | 'select-region' | 'copy-diagram';
 
 export interface OverlayStatus {
   readonly canUndo: boolean;
@@ -81,6 +92,8 @@ export interface OverlayStatus {
   readonly isEmpty: boolean;
   /** True during a gesture, when the overlay must not lose the pointer. */
   readonly isBusy: boolean;
+  /** True when shapes are joined by connectors, so there is a diagram to copy. */
+  readonly hasDiagram: boolean;
 }
 
 export type RegionResult =
@@ -133,3 +146,8 @@ export const TOOL_KEYS: Readonly<Record<ToolId, string>> = {
   laser: 'z',
   fade: 'f',
 };
+
+export const BOARD_KEY = 'w';
+/** Colours are picked with 1 to 8, in the order of the palette. */
+export const colorKey = (color: string): string =>
+  String(PALETTE.findIndex((candidate) => candidate === color) + 1);

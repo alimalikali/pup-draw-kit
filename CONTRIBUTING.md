@@ -32,6 +32,8 @@ A few rules keep it that way:
 - **Every change to a drawing is a `Command`** with `apply` and `revert`, so it can be undone.
 - **Every message to the main process has a schema** in `src/main/schemas.ts`, and names the windows
   that may send it.
+- **A visible overlay isn't always in use.** Ink stays on screen while clicks go through, so check
+  `isCapturing`, not whether the window is visible.
 - **No network requests.** An end-to-end test fails if the app makes one.
 
 ## Commits and releases

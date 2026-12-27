@@ -6,8 +6,10 @@ your drawings live.
 ![Drawing over a terminal with the toolbar at the bottom](docs/screenshot.png)
 
 - **Draw:** pen, highlighter, eraser and text, with colour, width and opacity
-- **Diagram:** lines, arrows, boxes, ellipses, diamonds, and connectors that stay attached when you
-  move a shape
+- **Diagram:** boxes with labels inside, and connectors that stay attached when you move a shape. Copy
+  the result as [Mermaid](https://mermaid.js.org) and paste it into a README or pull request.
+- **Tidy:** hold still at the end of a rough stroke, and it becomes a clean line, box, diamond or
+  ellipse
 - **Present:** laser pointer, fading ink, whiteboard and blackboard
 - **Capture:** copy and save a region or the full screen, with your drawings in it
 - **Private:** no account, no telemetry and no network requests. Only your settings and screenshots
@@ -36,6 +38,9 @@ Download the file for your system from the
 | `Ctrl+Alt+X`             | Clear all                                |
 | `Ctrl+Alt+S`             | Screenshot a region, or Enter for it all |
 | `Esc`                    | Stop drawing and click through again     |
+| `1` to `8`               | Pick a colour                            |
+| `W`                      | Show or hide the whiteboard              |
+| `Enter`                  | Label the box you just drew or selected  |
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo                               |
 | `Shift` while drawing    | Straight lines, squares and circles      |
 | `Delete`, arrow keys     | Remove or nudge the selection            |
@@ -45,6 +50,13 @@ tool also has a letter, shown when you point at it in the toolbar.
 
 Share your **full screen**, not a window or tab. The drawings are in a window of their own, so
 single-window sharing leaves them out.
+
+### Draw a diagram quickly
+
+1. Draw a box, press `Enter`, type its label and press `Enter` again.
+2. Pick the connector and drag from the box to an empty spot. The next box appears there, already
+   joined, and waits for its label. Hold `Shift` for a loose end instead.
+3. Choose **Copy diagram as Mermaid** in the toolbar's menu.
 
 ### Commands
 

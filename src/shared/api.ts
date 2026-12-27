@@ -16,6 +16,7 @@ export const CHANNELS = {
   overlayReady: 'overlay:ready',
   overlayStatus: 'overlay:status',
   overlayRegion: 'overlay:region',
+  overlayDiagram: 'overlay:diagram',
   toolbarSize: 'toolbar:size',
   toolbarDrag: 'toolbar:drag',
   getState: 'app:get-state',
@@ -38,6 +39,7 @@ export interface PupApi {
     ready(): void;
     reportStatus(status: OverlayStatus): void;
     reportRegion(result: RegionResult): void;
+    copyDiagram(diagram: string): void;
     onAction(listener: (action: OverlayAction) => void): Unsubscribe;
   };
   toolbar: {

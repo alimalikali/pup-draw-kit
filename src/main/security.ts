@@ -36,6 +36,9 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 export function lockDownApp(): void {
   // Chromium has background requests of its own that never reach a session's request filter.
   app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE localhost');
+  // Electron answers page requests with Node's fetch classes, which Node loads on first use.
+  // That can fail once the app is running and would leave every window empty, so load them now.
+  void new Response(null);
   protocol.registerSchemesAsPrivileged([
     { scheme: SCHEME, privileges: { standard: true, secure: true } },
   ]);

@@ -41,6 +41,8 @@ export const commandSchema: z.ZodType<AppCommand> = z.discriminatedUnion('type',
     }),
   }),
   z.strictObject({ type: z.literal('set-board'), board: z.enum(['none', 'white', 'black']) }),
+  z.strictObject({ type: z.literal('toggle-board') }),
+  z.strictObject({ type: z.literal('copy-diagram') }),
   z.strictObject({ type: z.literal('undo') }),
   z.strictObject({ type: z.literal('redo') }),
   z.strictObject({ type: z.literal('clear') }),
@@ -57,7 +59,10 @@ export const overlayStatusSchema: z.ZodType<OverlayStatus> = z.strictObject({
   canRedo: z.boolean(),
   isEmpty: z.boolean(),
   isBusy: z.boolean(),
+  hasDiagram: z.boolean(),
 });
+
+export const diagramSchema = z.string().min(1).max(200_000);
 
 export const regionSchema: z.ZodType<RegionResult> = z.discriminatedUnion('type', [
   z.strictObject({
@@ -103,6 +108,7 @@ export const settingsFileSchema: z.ZodType<Settings> = z.object({
   theme: theme.catch(DEFAULT_SETTINGS.theme),
   screenshotFolder: z.string().min(1).nullable().catch(DEFAULT_SETTINGS.screenshotFolder),
   fadeSeconds: fadeSeconds.catch(DEFAULT_SETTINGS.fadeSeconds),
+  knowsBasics: z.boolean().catch(DEFAULT_SETTINGS.knowsBasics),
   toolbar: z
     .object({
       orientation: orientation.catch(toolbar.orientation),

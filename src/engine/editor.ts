@@ -1,5 +1,5 @@
 import type { Command } from './commands';
-import { AddShape, History, RemoveShapes, ReplaceShapes } from './commands';
+import { AddShapes, History, RemoveShapes, ReplaceShapes } from './commands';
 import { EphemeralInk } from './ephemeral';
 import type { Point, Rect, Size } from './geometry';
 import {
@@ -14,21 +14,36 @@ import {
   unionRects,
 } from './geometry';
 import { hitsInk, pickAttachable, pickShape } from './hitTest';
+import { hasDiagram, toMermaid } from './mermaid';
 import type { Adornments } from './render';
 import { Scene } from './scene';
 import type { BoxHandle, Handle } from './selection';
 import { boxHandles, pickHandle, resizeBox } from './selection';
-import type { LineEnd, LineShape, Shape, ShapeId, ShapeLookup, Style, TextShape } from './shapes';
+import type {
+  BoxShape,
+  LineEnd,
+  LineShape,
+  Shape,
+  ShapeId,
+  ShapeLookup,
+  StrokeShape,
+  Style,
+  TextShape,
+} from './shapes';
 import {
+  fontSizeFor,
   isAttachable,
   isAttachedTo,
+  isBox,
   isLine,
   resizeShape,
   resolveLine,
   shapeBounds,
   translateShape,
   visualBounds,
+  withLabel,
 } from './shapes';
+import { tidyStroke } from './tidy';
 
 export const TOOLS = [
   'select',
@@ -52,17 +67,30 @@ export interface Modifiers {
   readonly shift: boolean;
 }
 
-export interface TextRequest {
+/** Free text, new or existing. */
+export interface FreeTextRequest {
+  readonly type: 'text';
   readonly point: Point;
   readonly style: Style;
   readonly fontSize: number;
   readonly existing: TextShape | null;
 }
 
+/** Text inside a box, ellipse or diamond. */
+export interface LabelRequest {
+  readonly type: 'label';
+  readonly shape: BoxShape;
+}
+
+export type TextRequest = FreeTextRequest | LabelRequest;
+
 export interface EditorHost {
   measureText(text: string, fontSize: number): Size;
   createId(): ShapeId;
+  /** Opens a text field. `commitText` ends the request. */
   requestText(request: TextRequest): void;
+  /** The style changed while the text field was open. */
+  restyleText(request: TextRequest): void;
   /**
    * `append`: one shape was added on top, so finished ink can be painted incrementally.
    * `scene`: finished ink changed. `live`: only previews, selection or fading ink changed.
@@ -83,9 +111,11 @@ type Gesture =
       origin: Point;
       to: Point;
     }
-  | { type: 'line'; line: LineShape; origin: Point }
+  /** `next` is the box that a connector dropped on empty canvas creates. */
+  | { type: 'line'; line: LineShape; origin: Point; next: BoxShape | null }
+  | { type: 'tidied'; stroke: StrokeShape }
   | { type: 'marquee'; origin: Point; to: Point; base: ReadonlySet<ShapeId> }
-  | { type: 'move'; origin: Point }
+  | { type: 'move'; origin: Point; onShape: boolean }
   | { type: 'resize'; origin: Point; handle: BoxHandle; from: Rect }
   | { type: 'line-end'; line: LineShape; side: 'start' | 'end' };
 
@@ -96,8 +126,20 @@ const MIN_SHAPE_SIZE = 4;
 const SELECTION_PADDING = 6;
 const HIGHLIGHTER_WIDTH = 5;
 const HIGHLIGHTER_OPACITY = 0.4;
+/** Clicking inside a larger box adds free text, because it is probably a frame. */
+const MAX_LABELLED_SIZE: Size = { w: 420, h: 300 };
 
-export const fontSizeFor = (strokeWidth: number): number => 12 + strokeWidth * 4;
+const highlighterStyle = ({ color, width, opacity }: Style): Style => ({
+  color,
+  width: width * HIGHLIGHTER_WIDTH,
+  opacity: opacity * HIGHLIGHTER_OPACITY,
+});
+
+const isSameStyle = (a: Style, b: Style): boolean =>
+  a.color === b.color && a.width === b.width && a.opacity === b.opacity;
+
+const overlaps = (a: Rect, b: Rect): boolean =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** Turns pointer input into shapes, previews and undoable commands. */
 export class Editor {
@@ -109,7 +151,9 @@ export class Editor {
   #selection: ReadonlySet<ShapeId> = new Set();
   #gesture: Gesture | null = null;
   #previews = new Map<ShapeId, Shape>();
-  #draft: Shape | null = null;
+  #drafts: readonly Shape[] = [];
+  #openText: TextRequest | null = null;
+  #lastBox: ShapeId | null = null;
   #attachTarget: ShapeId | null = null;
 
   constructor(private readonly host: EditorHost) {}
@@ -139,7 +183,19 @@ export class Editor {
   }
 
   /** Resolves shapes as they look right now, including shapes being moved or drawn. */
-  readonly lookup: ShapeLookup = (id) => this.#previews.get(id) ?? this.scene.lookup(id);
+  readonly lookup: ShapeLookup = (id) =>
+    this.#previews.get(id) ??
+    this.scene.lookup(id) ??
+    this.#drafts.find((draft) => draft.id === id);
+
+  get hasDiagram(): boolean {
+    return hasDiagram(this.scene.all());
+  }
+
+  /** The selection as Mermaid text, or the whole page when it holds no connected shapes. */
+  toMermaid(): string | null {
+    return toMermaid(this.#selectedShapes()) ?? toMermaid(this.scene.all());
+  }
 
   /** Finished shapes that aren't being changed. */
   staticShapes(): Shape[] {
@@ -149,14 +205,14 @@ export class Editor {
 
   /** Shapes being drawn or changed, in drawing order. */
   liveShapes(): Shape[] {
-    if (!this.#draft && this.#previews.size === 0) return [];
+    if (this.#drafts.length === 0 && this.#previews.size === 0) return [];
     const live = this.#liveIds();
     const erased = this.#gesture?.type === 'erase' ? this.#gesture.hit : null;
     const changing = this.scene
       .all()
       .filter((shape) => live.has(shape.id) && !erased?.has(shape.id))
       .map((shape) => this.#previews.get(shape.id) ?? shape);
-    return this.#draft ? [...changing, this.#draft] : changing;
+    return [...changing, ...this.#drafts];
   }
 
   adornments(): Adornments {
@@ -181,24 +237,44 @@ export class Editor {
   /** Sets the style for new shapes and restyles the current selection. */
   setStyle(style: Style): void {
     const previous = this.#style;
-    if (
-      previous.color === style.color &&
-      previous.width === style.width &&
-      previous.opacity === style.opacity
-    ) {
+    if (isSameStyle(previous, style)) return;
+    this.#style = style;
+    if (this.#gesture) return;
+    // Only what was picked changes, so shapes keep the rest of their own style.
+    const restyle = (current: Style, next = style): Style => ({
+      color: previous.color === style.color ? current.color : next.color,
+      width: previous.width === style.width ? current.width : next.width,
+      opacity: previous.opacity === style.opacity ? current.opacity : next.opacity,
+    });
+    const open = this.#openText;
+    if (open?.type === 'text') {
+      this.#openText = {
+        ...open,
+        style: restyle(open.style),
+        fontSize: previous.width === style.width ? open.fontSize : fontSizeFor(style.width),
+      };
+      this.host.restyleText(this.#openText);
       return;
     }
-    this.#style = style;
-    const selected = this.#selectedShapes();
-    if (selected.length === 0 || this.#gesture) return;
-    const changed = {
-      ...(previous.color !== style.color && { color: style.color }),
-      ...(previous.width !== style.width && { width: style.width }),
-      ...(previous.opacity !== style.opacity && { opacity: style.opacity }),
-    };
+    const labelled = open && this.scene.lookup(open.shape.id);
+    const shapes = labelled ? [labelled] : this.#selectedShapes();
+    if (shapes.length === 0) return;
     this.#execute(
-      new ReplaceShapes(selected.map((s) => ({ ...s, style: { ...s.style, ...changed } }))),
+      new ReplaceShapes(
+        shapes.map((shape) => ({
+          ...shape,
+          style: restyle(
+            shape.style,
+            shape.kind === 'highlighter' ? highlighterStyle(style) : style,
+          ),
+        })),
+      ),
     );
+    if (labelled) {
+      const shape = this.scene.require(labelled.id);
+      if (isBox(shape)) this.#openText = { type: 'label', shape };
+      if (this.#openText) this.host.restyleText(this.#openText);
+    }
   }
 
   pointerDown(p: Point, modifiers: Modifiers, now: number): void {
@@ -222,12 +298,7 @@ export class Editor {
         this.#erase(p);
         break;
       case 'text':
-        this.host.requestText({
-          point: p,
-          style: this.#style,
-          fontSize: fontSizeFor(this.#style.width),
-          existing: null,
-        });
+        this.#beginText(p);
         return;
       case 'line':
       case 'arrow':
@@ -240,7 +311,7 @@ export class Editor {
           start,
           end: { point: p },
         };
-        this.#gesture = { type: 'line', line, origin: p };
+        this.#gesture = { type: 'line', line, origin: p, next: null };
         break;
       }
       case 'rectangle':
@@ -289,8 +360,13 @@ export class Editor {
         break;
       case 'line':
         gesture.line = { ...gesture.line, end: this.#lineEndAt(gesture.line, 'end', p, modifiers) };
-        this.#draft = gesture.line;
+        gesture.next = this.#nextBox(gesture.line, p, modifiers);
+        this.#drafts = gesture.next
+          ? [gesture.next, { ...gesture.line, end: { shapeId: gesture.next.id } }]
+          : [gesture.line];
         break;
+      case 'tidied':
+        return;
       case 'marquee':
         gesture.to = p;
         this.#selectWithin(gesture.base, rectFromPoints(gesture.origin, p));
@@ -302,26 +378,58 @@ export class Editor {
     this.host.onChange({ type: 'live' });
   }
 
+  /**
+   * Turns the pen stroke being drawn into the line, box, ellipse or diamond it resembles.
+   * Call it when the pointer rests. Returns false when nothing changed.
+   */
+  tidy(): boolean {
+    const stroke = this.#drafts[0];
+    if (this.#gesture?.type !== 'stroke' || stroke?.kind !== 'pen') return false;
+    const result = tidyStroke(stroke.points);
+    if (!result) return false;
+    const { id, style } = stroke;
+    this.#drafts = [
+      result.kind === 'line'
+        ? { id, style, kind: 'line', start: { point: result.start }, end: { point: result.end } }
+        : { id, style, kind: result.kind, ...result.bounds },
+    ];
+    this.#gesture = { type: 'tidied', stroke };
+    this.host.onChange({ type: 'live' });
+    return true;
+  }
+
   pointerUp(now: number): void {
     const gesture = this.#gesture;
     if (!gesture) return;
     this.#gesture = null;
     this.#attachTarget = null;
-    const draft = this.#draft;
-    this.#draft = null;
+    const drafts = this.#drafts;
+    const [draft] = drafts;
+    const isWorthKeeping =
+      drafts.length > 0 && drafts.every((shape) => this.#isWorthKeeping(shape));
+    this.#drafts = [];
     const previews = [...this.#previews.values()];
     this.#previews.clear();
     if (gesture.type === 'ephemeral') this.ink.end(now);
     if (gesture.type === 'erase' && gesture.hit.size > 0) {
       this.#execute(new RemoveShapes(gesture.hit));
-    } else if (draft && this.#isWorthKeeping(draft)) {
-      this.#history.execute(new AddShape(draft));
+    } else if (gesture.type === 'tidied') {
+      // Two steps, so that one undo brings the rough stroke back.
+      this.#history.execute(new AddShapes([gesture.stroke]));
+      this.#execute(new ReplaceShapes(drafts));
+    } else if (gesture.type === 'line' && gesture.next && isWorthKeeping) {
+      this.#execute(new AddShapes(drafts));
+      this.#requestText({ type: 'label', shape: gesture.next });
+    } else if (draft && isWorthKeeping) {
+      this.#history.execute(new AddShapes([draft]));
       this.host.onChange({ type: 'append', shape: draft });
     } else if (previews.length > 0) {
       this.#execute(new ReplaceShapes(previews));
     } else {
+      if (gesture.type === 'move' && !gesture.onShape) this.#select([]);
       this.host.onChange({ type: 'live' });
     }
+    this.#lastBox = drafts.find(isBox)?.id ?? null;
   }
 
   /** Abandons the current gesture and leaves the scene as it was. */
@@ -329,37 +437,46 @@ export class Editor {
     if (!this.#gesture && !this.#attachTarget) return;
     if (this.#gesture?.type === 'ephemeral') this.ink.clear();
     this.#gesture = null;
-    this.#draft = null;
+    this.#drafts = [];
     this.#attachTarget = null;
     this.#previews.clear();
     this.host.onChange({ type: 'scene' });
   }
 
-  /** Opens the text under `p` for editing. Returns false when there is none. */
+  /** Opens the text or the label under `p` for editing. Returns false when there is none. */
   editTextAt(p: Point): boolean {
-    const shape = pickShape(this.scene.all(), p, PICK_TOLERANCE, this.lookup);
-    if (shape?.kind !== 'text') return false;
-    this.cancel();
-    this.#select([]);
-    this.host.requestText({
-      point: { x: shape.x, y: shape.y },
-      style: shape.style,
-      fontSize: shape.fontSize,
-      existing: shape,
-    });
-    return true;
+    return this.#editText(pickShape(this.scene.all(), p, PICK_TOLERANCE, this.lookup));
   }
 
-  /** Adds, changes or, when `text` is blank, removes the requested text. */
-  commitText(request: TextRequest, text: string): void {
+  /** Opens the label or text of the selected shape, or of the box that was just drawn. */
+  editCurrentText(): boolean {
+    if (this.#gesture) return false;
+    const [selected] = this.#selection;
+    const id = this.#selection.size === 1 ? selected : this.#lastBox;
+    return this.#editText(id ? this.scene.lookup(id) : undefined);
+  }
+
+  /** Ends the open request with what was typed. Blank text removes the text or label. */
+  commitText(text: string): void {
+    const request = this.#openText;
+    this.#openText = null;
+    if (!request) return;
     const trimmed = text.trimEnd();
+    if (request.type === 'label') {
+      const shape = this.scene.lookup(request.shape.id);
+      const label = trimmed.trim();
+      if (isBox(shape) && (shape.label ?? '') !== label) {
+        this.#execute(new ReplaceShapes([withLabel(shape, label)]));
+      }
+      return;
+    }
     const { existing, fontSize } = request;
     if (existing && !this.scene.lookup(existing.id)) return;
     if (trimmed.trim() === '') {
       if (existing) this.#execute(new RemoveShapes(new Set([existing.id])));
       return;
     }
-    if (existing?.text === trimmed) return;
+    if (existing?.text === trimmed && isSameStyle(existing.style, request.style)) return;
     const shape: TextShape = {
       id: existing?.id ?? this.host.createId(),
       kind: 'text',
@@ -373,9 +490,62 @@ export class Editor {
     if (existing) {
       this.#execute(new ReplaceShapes([shape]));
     } else {
-      this.#history.execute(new AddShape(shape));
+      this.#history.execute(new AddShapes([shape]));
       this.host.onChange({ type: 'append', shape });
     }
+  }
+
+  #requestText(request: TextRequest): void {
+    this.#openText = request;
+    this.host.requestText(request);
+  }
+
+  #editText(shape: Shape | undefined): boolean {
+    if (shape?.kind !== 'text' && !isBox(shape)) return false;
+    this.cancel();
+    this.#select([]);
+    this.#requestText(
+      shape.kind === 'text'
+        ? {
+            type: 'text',
+            point: { x: shape.x, y: shape.y },
+            style: shape.style,
+            fontSize: shape.fontSize,
+            existing: shape,
+          }
+        : { type: 'label', shape },
+    );
+    return true;
+  }
+
+  /** The text tool edits what is under it, and otherwise starts new text there. */
+  #beginText(p: Point): void {
+    const target = pickShape(this.scene.all(), p, PICK_TOLERANCE, this.lookup);
+    const isFrame =
+      isBox(target) &&
+      !target.label &&
+      (target.w > MAX_LABELLED_SIZE.w || target.h > MAX_LABELLED_SIZE.h);
+    if (!isFrame && this.#editText(target)) return;
+    this.#requestText({
+      type: 'text',
+      point: p,
+      style: this.#style,
+      fontSize: fontSizeFor(this.#style.width),
+      existing: null,
+    });
+  }
+
+  /** The box to add at the end of a connector that is dropped on empty canvas. */
+  #nextBox(line: LineShape, p: Point, { shift }: Modifiers): BoxShape | null {
+    if (shift || line.kind !== 'connector' || !('shapeId' in line.start)) return null;
+    if ('shapeId' in line.end) return null;
+    const from = this.scene.lookup(line.start.shapeId);
+    if (!isBox(from)) return null;
+    const { w, h, kind } = from;
+    const box = { x: p.x - w / 2, y: p.y - h / 2, w, h };
+    if (overlaps(inflate(from, SELECTION_PADDING), box)) return null;
+    // A new id for every move would be wasteful, so the box borrows the connector's.
+    return { id: `${line.id}-next`, kind, style: from.style, ...box };
   }
 
   undo(): void {
@@ -480,13 +650,15 @@ export class Editor {
   }
 
   #beginSelect(p: Point, { shift }: Modifiers): void {
-    const handle = pickHandle(this.#handles(), p);
     const line = this.#singleLine();
+    const bounds = this.#selectionBounds();
+    // People grab a shape by its outline, so a handle only counts outside it.
+    const isInside = !line && bounds !== null && containsPoint(inflate(bounds, 1), p);
+    const handle = isInside ? undefined : pickHandle(this.#handles(), p);
     if (handle && line && (handle.id === 'start' || handle.id === 'end')) {
       this.#gesture = { type: 'line-end', line, side: handle.id };
       return;
     }
-    const bounds = this.#selectionBounds();
     if (handle && bounds && handle.id !== 'start' && handle.id !== 'end') {
       this.#gesture = { type: 'resize', origin: p, handle: handle.id, from: bounds };
       return;
@@ -499,8 +671,8 @@ export class Editor {
       return;
     }
     if (shape && !this.#selection.has(shape.id)) this.#select([shape.id]);
-    if (shape || (bounds && this.#selection.size > 1 && containsPoint(bounds, p))) {
-      this.#gesture = { type: 'move', origin: p };
+    if (shape || (bounds && containsPoint(bounds, p))) {
+      this.#gesture = { type: 'move', origin: p, onShape: shape !== undefined };
       return;
     }
     if (!shift) this.#select([]);
@@ -524,28 +696,27 @@ export class Editor {
   #updateDraft({ shift }: Modifiers): void {
     const gesture = this.#gesture;
     if (gesture?.type === 'box') {
-      this.#draft = {
-        id: gesture.id,
-        kind: gesture.kind,
-        style: this.#style,
-        ...rectFromPoints(gesture.origin, gesture.to),
-      };
+      this.#drafts = [
+        {
+          id: gesture.id,
+          kind: gesture.kind,
+          style: this.#style,
+          ...rectFromPoints(gesture.origin, gesture.to),
+        },
+      ];
     } else if (gesture?.type === 'stroke') {
       const [first] = gesture.points;
       const last = gesture.points.at(-1);
       const straight = shift && first && last ? [first, snapAngle(first, last)] : gesture.points;
-      this.#draft = {
-        id: gesture.id,
-        kind: gesture.kind,
-        style: gesture.kind === 'pen' ? this.#style : this.#highlighterStyle(),
-        points: straight,
-      };
+      this.#drafts = [
+        {
+          id: gesture.id,
+          kind: gesture.kind,
+          style: gesture.kind === 'pen' ? this.#style : highlighterStyle(this.#style),
+          points: straight,
+        },
+      ];
     }
-  }
-
-  #highlighterStyle(): Style {
-    const { color, width, opacity } = this.#style;
-    return { color, width: width * HIGHLIGHTER_WIDTH, opacity: opacity * HIGHLIGHTER_OPACITY };
   }
 
   #erase(p: Point): void {

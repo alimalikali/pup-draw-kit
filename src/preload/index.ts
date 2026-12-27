@@ -27,6 +27,9 @@ const api: PupApi = {
     reportRegion: (result) => {
       ipcRenderer.send(CHANNELS.overlayRegion, result);
     },
+    copyDiagram: (diagram) => {
+      ipcRenderer.send(CHANNELS.overlayDiagram, diagram);
+    },
     onAction: (listener) => subscribe(CHANNELS.overlayAction, listener),
   },
   toolbar: {

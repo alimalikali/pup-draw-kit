@@ -17,6 +17,7 @@ import { CHANNELS } from '../shared/api';
 import type {
   AppCommand,
   AppState,
+  Board,
   HotkeyAction,
   RegionResult,
   ScreenshotTarget,
@@ -25,11 +26,13 @@ import type {
   SettingsView,
 } from '../shared/model';
 import { captureArea, saveScreenshot } from './capture';
+import { isWaylandSession } from './cli';
 import { HotkeyManager } from './hotkeys';
 import { IpcRouter } from './ipc';
 import { OverlayManager } from './overlays';
 import {
   commandSchema,
+  diagramSchema,
   dragPhaseSchema,
   overlayStatusSchema,
   regionSchema,
@@ -62,6 +65,7 @@ export class AppController {
     style: { color: '#ff3b30', width: 4, opacity: 1 },
     board: 'none',
   };
+  #lastBoard: Exclude<Board, 'none'> = 'white';
   #isTakingScreenshot = false;
   #resolveRegion: ((result: RegionResult) => void) | null = null;
   #settingsWindow: BrowserWindow | null = null;
@@ -73,8 +77,19 @@ export class AppController {
   constructor(private readonly store: SettingsStore) {
     const { theme, toolbar, hotkeys } = store.current;
     nativeTheme.themeSource = theme;
-    this.#overlays = new OverlayManager(() => {
-      this.#broadcast();
+    this.#overlays = new OverlayManager({
+      onStatus: () => {
+        this.#broadcast();
+      },
+      onLost: (canContinue) => {
+        this.#resolveRegion?.({ type: 'cancelled' });
+        if (!canContinue) this.#setMode('click-through', { evenDuringScreenshot: true });
+        else if (this.#state.mode === 'draw') this.#capture();
+        this.#broadcast();
+      },
+      onCloseRequest: () => {
+        this.#setMode('click-through');
+      },
     });
     this.#toolbar = new Toolbar(toolbar.position, toolbar.orientation, {
       onMoved: (position) => {
@@ -91,8 +106,13 @@ export class AppController {
       this.dispatch(HOTKEY_COMMANDS[action]);
     });
     this.#hotkeys.apply(hotkeys);
-    screen.on('display-removed', () => {
+    const keepToolbarVisible = (): void => {
       this.#toolbar.ensureVisible();
+    };
+    screen.on('display-removed', keepToolbarVisible);
+    screen.on('display-metrics-changed', keepToolbarVisible);
+    this.#toolbar.window.webContents.on('render-process-gone', () => {
+      this.#toolbar.window.webContents.reload();
     });
     this.#registerIpc();
     this.#broadcast();
@@ -114,8 +134,13 @@ export class AppController {
         this.#update({ style: { ...this.#state.style, ...command.style } });
         break;
       case 'set-board':
-        this.#update({ board: command.board });
-        if (command.board !== 'none') this.#setMode('draw');
+        this.#setBoard(command.board);
+        break;
+      case 'toggle-board':
+        this.#setBoard(this.#state.board === 'none' ? this.#lastBoard : 'none');
+        break;
+      case 'copy-diagram':
+        this.#overlays.send('copy-diagram');
         break;
       case 'undo':
       case 'redo':
@@ -168,6 +193,9 @@ export class AppController {
     router.on(CHANNELS.overlayRegion, ['overlay'], regionSchema, (result) => {
       this.#resolveRegion?.(result);
     });
+    router.on(CHANNELS.overlayDiagram, ['overlay'], diagramSchema, (diagram) => {
+      void this.#copyDiagram(diagram);
+    });
     router.on(CHANNELS.toolbarSize, ['toolbar'], toolbarSizeSchema, (size) => {
       this.#toolbar.resize(size);
       if (!this.#isTakingScreenshot) this.#toolbar.show();
@@ -188,19 +216,42 @@ export class AppController {
     return this.#overlays.owns(webContentsId) ? 'overlay' : null;
   }
 
-  #setMode(mode: AppState['mode']): void {
-    if (this.#isTakingScreenshot || mode === this.#state.mode) return;
+  #setBoard(board: Board): void {
+    if (board !== 'none') this.#lastBoard = board;
+    this.#update({ board });
+    if (board !== 'none') this.#setMode('draw');
+  }
+
+  #capture(): void {
+    void this.#overlays.capture().then(() => {
+      if (!this.#isTakingScreenshot) this.#toolbar.show();
+    });
+  }
+
+  #setMode(mode: AppState['mode'], { evenDuringScreenshot = false } = {}): void {
+    // Whatever asks for another mode is also a way out of choosing a region.
+    if (this.#isTakingScreenshot && !evenDuringScreenshot) {
+      this.#cancelRegion();
+      return;
+    }
+    if (mode === this.#state.mode) return;
     if (mode === 'draw') {
       this.#update({ mode });
-      void this.#overlays.capture().then(() => {
-        this.#toolbar.show();
-      });
+      this.#capture();
     } else {
+      if (!this.store.current.knowsBasics) this.store.update({ knowsBasics: true });
       this.#overlays.sendToAll('cancel');
       // The board covers the screen, so it would hide the apps that clicks go through to.
       this.#update({ mode, board: 'none' });
       this.#overlays.release();
     }
+  }
+
+  #cancelRegion(): void {
+    if (!this.#resolveRegion) return;
+    this.#overlays.send('cancel');
+    // Don't wait for the page to agree, in case it no longer answers.
+    this.#resolveRegion({ type: 'cancelled' });
   }
 
   #update(patch: Partial<EditableState>): void {
@@ -209,12 +260,15 @@ export class AppController {
   }
 
   #snapshot(): AppState {
-    const { toolbar, hotkeys, fadeSeconds } = this.store.current;
-    const { canUndo, canRedo } = this.#overlays.status;
+    const { toolbar, hotkeys, fadeSeconds, knowsBasics } = this.store.current;
+    const { canUndo, canRedo, isBusy, hasDiagram } = this.#overlays.status;
     return {
       ...this.#state,
       canUndo,
       canRedo,
+      isBusy,
+      hasDiagram,
+      knowsBasics,
       fadeSeconds,
       hotkeys,
       orientation: toolbar.orientation,
@@ -232,30 +286,66 @@ export class AppController {
   }
 
   async #takeScreenshot(target: ScreenshotTarget): Promise<void> {
-    if (this.#isTakingScreenshot) return;
+    if (this.#isTakingScreenshot) {
+      this.#cancelRegion();
+      return;
+    }
     this.#isTakingScreenshot = true;
     this.#toolbar.hide();
     try {
       const area = await this.#chooseArea(target);
       if (!area) return;
       await delay(REPAINT_MS);
+      // On Wayland the desktop may first ask which screen to share, underneath the overlay.
+      if (isWaylandSession(process.env)) this.#overlays.setPassThrough(true);
       const image = await captureArea(area.display, area.rect);
-      const png = new Uint8Array(image.toPNG());
-      await clipboard.write([
-        new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) }),
-      ]);
-      const file = await saveScreenshot(png, this.#screenshotFolder());
-      this.#notify('Screenshot copied and saved', file, () => {
-        shell.showItemInFolder(file);
-      });
+      await this.#deliver(new Uint8Array(image.toPNG()));
     } catch (error) {
       console.error('Screenshot failed:', error);
       const reason = error instanceof Error ? error.message : 'Unknown error';
       this.#notify('Screenshot failed', reason);
     } finally {
       this.#isTakingScreenshot = false;
+      this.#overlays.setPassThrough(false);
       this.#toolbar.show();
       if (this.#state.mode === 'click-through') this.#overlays.release();
+      else this.#capture();
+    }
+  }
+
+  /** Copies and saves separately, so that one failing doesn't lose the picture. */
+  async #deliver(png: Uint8Array<ArrayBuffer>): Promise<void> {
+    const picture = new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) });
+    const [copied, saved] = await Promise.allSettled([
+      clipboard.write([picture]),
+      saveScreenshot(png, this.#screenshotFolder()),
+    ]);
+    if (saved.status === 'rejected') console.error('Could not save:', saved.reason);
+    if (copied.status === 'rejected') console.error('Could not copy:', copied.reason);
+    if (saved.status === 'fulfilled') {
+      const file = saved.value;
+      const isCopied = copied.status === 'fulfilled';
+      const title = isCopied ? 'Screenshot copied and saved' : 'Screenshot saved, but not copied';
+      this.#notify(title, file, () => {
+        shell.showItemInFolder(file);
+      });
+    } else if (copied.status === 'fulfilled') {
+      this.#notify(
+        'Screenshot copied, but not saved',
+        `Could not write to ${this.#screenshotFolder()}. Choose another folder in Settings.`,
+      );
+    } else {
+      throw saved.reason;
+    }
+  }
+
+  async #copyDiagram(diagram: string): Promise<void> {
+    try {
+      await clipboard.writeText(diagram);
+      this.#notify('Diagram copied as Mermaid', 'Paste it into a README, issue or pull request.');
+    } catch (error) {
+      console.error('Could not copy the diagram:', error);
+      this.#notify('Could not copy the diagram', 'Please try again.');
     }
   }
 
@@ -267,6 +357,8 @@ export class AppController {
       rect: { x: 0, y: 0, w: display.bounds.width, h: display.bounds.height },
     });
     if (target === 'full') {
+      // Selection handles, the laser and an open text field don't belong in the picture.
+      this.#overlays.sendToAll('cancel');
       return wholeDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
     }
     await this.#overlays.capture();
@@ -347,6 +439,8 @@ export class AppController {
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1d1b' : '#faf8f5',
     });
     this.#settingsWindow = window;
+    // Ink stays on top of everything else, so it would cover the settings.
+    window.setAlwaysOnTop(true, 'screen-saver');
     window.once('ready-to-show', () => {
       window.show();
     });

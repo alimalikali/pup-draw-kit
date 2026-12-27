@@ -320,10 +320,8 @@ describe('text', () => {
     const harness = createEditor();
     harness.editor.setTool('text');
     harness.click(pt(10, 20));
-    const [request] = harness.requests;
-    if (!request) throw new Error('Expected a text request');
-    harness.editor.commitText(request, 'hello\nworld  ');
-    return { ...harness, request };
+    harness.editor.commitText('hello\nworld  ');
+    return harness;
   };
 
   it('is added at the click and measured by the host', () => {
@@ -342,15 +340,16 @@ describe('text', () => {
     const { editor, requests } = withText();
     expect(editor.editTextAt(pt(500, 500))).toBe(false);
     expect(editor.editTextAt(pt(20, 30))).toBe(true);
-    const edit = requests.at(-1);
-    if (!edit) throw new Error('Expected a text request');
-    editor.commitText(edit, 'hello\nworld');
+    expect(requests.at(-1)).toMatchObject({ type: 'text', existing: { text: 'hello\nworld' } });
+    editor.commitText('hello\nworld');
     expect(editor.canRedo).toBe(false);
-    editor.commitText(edit, 'bye');
+    editor.editTextAt(pt(20, 30));
+    editor.commitText('bye');
     expect(editor.scene.all()[0]).toMatchObject({ text: 'bye' });
-    editor.commitText(edit, ' ');
+    editor.editTextAt(pt(20, 30));
+    editor.commitText(' ');
     expect(editor.scene.size).toBe(0);
-    editor.commitText(edit, 'late');
+    editor.commitText('late');
     expect(editor.scene.size).toBe(0);
     editor.undo();
     editor.undo();
@@ -358,8 +357,9 @@ describe('text', () => {
   });
 
   it('ignores blank new text', () => {
-    const { editor, request } = withText();
-    editor.commitText(request, '   ');
+    const { editor, click } = withText();
+    click(pt(300, 300));
+    editor.commitText('   ');
     expect(editor.scene.size).toBe(1);
   });
 
@@ -391,7 +391,7 @@ describe('undo and redo', () => {
       editor.setTool('text');
       click(pt(500, 20));
       const [request] = requests;
-      if (request) editor.commitText(request, 'note');
+      if (request) editor.commitText('note');
     });
     editor.setTool('select');
     step(() => drag(pt(350, 30), pt(380, 90)));

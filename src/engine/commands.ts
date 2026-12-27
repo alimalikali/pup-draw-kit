@@ -7,15 +7,15 @@ export interface Command {
   revert(scene: Scene): void;
 }
 
-export class AddShape implements Command {
-  constructor(readonly shape: Shape) {}
+export class AddShapes implements Command {
+  constructor(readonly shapes: readonly Shape[]) {}
 
   apply(scene: Scene): void {
-    scene.insert(this.shape);
+    for (const shape of this.shapes) scene.insert(shape);
   }
 
   revert(scene: Scene): void {
-    scene.remove(new Set([this.shape.id]));
+    scene.remove(new Set(this.shapes.map((shape) => shape.id)));
   }
 }
 

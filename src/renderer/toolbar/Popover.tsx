@@ -1,7 +1,7 @@
 import type { ToolId } from '../../engine';
 import { formatAccelerator } from '../../shared/accelerator';
 import type { AppCommand, AppState, Board } from '../../shared/model';
-import { OPACITIES, PALETTE, TOOL_KEYS, WIDTHS } from '../../shared/model';
+import { BOARD_KEY, colorKey, OPACITIES, PALETTE, TOOL_KEYS, WIDTHS } from '../../shared/model';
 import { Button, MenuItem } from './controls';
 
 export type PopoverName = 'shapes' | 'style' | 'board' | 'menu';
@@ -56,17 +56,22 @@ interface PopoverProps {
   readonly close: () => void;
 }
 
-function StyleOptions({ state: { style }, send }: Pick<PopoverProps, 'state' | 'send'>) {
+type StyleProps = Pick<PopoverProps, 'state' | 'send' | 'close'>;
+
+function StyleOptions({ state: { style }, send, close }: StyleProps) {
   return (
     <div className="popover popover--style" role="group" aria-label="Colour and stroke">
       <div className="row">
         {PALETTE.map((color) => (
           <Button
             key={color}
+            className="button--colour"
             label={COLOR_NAMES[color]}
+            shortcut={colorKey(color)}
             pressed={style.color === color}
             onClick={() => {
               send({ type: 'set-style', style: { color } });
+              close();
             }}
           >
             <span className="ink" style={{ background: color }} />
@@ -134,7 +139,7 @@ export function Popover({ name, state, send, pick, close }: PopoverProps) {
         </div>
       );
     case 'style':
-      return <StyleOptions state={state} send={send} />;
+      return <StyleOptions state={state} send={send} close={close} />;
     case 'board':
       return (
         <div className="popover popover--menu">
@@ -142,6 +147,7 @@ export function Popover({ name, state, send, pick, close }: PopoverProps) {
             <MenuItem
               key={id}
               label={state.board === id ? `${label} (current)` : label}
+              shortcut={id === 'none' ? BOARD_KEY.toUpperCase() : null}
               onClick={run({ type: 'set-board', board: id })}
             />
           ))}
@@ -166,6 +172,11 @@ export function Popover({ name, state, send, pick, close }: PopoverProps) {
             label="Screenshot full screen"
             shortcut={shortcut(hotkeys.screenshotFull)}
             onClick={run({ type: 'screenshot', target: 'full' })}
+          />
+          <MenuItem
+            label="Copy diagram as Mermaid"
+            disabled={!state.hasDiagram}
+            onClick={run({ type: 'copy-diagram' })}
           />
           <MenuItem
             label={collapsed ? 'Show all tools' : 'Collapse toolbar'}

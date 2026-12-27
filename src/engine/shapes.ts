@@ -21,6 +21,8 @@ export interface StrokeShape extends ShapeBase {
 
 export interface BoxShape extends ShapeBase, Rect {
   readonly kind: 'rectangle' | 'ellipse' | 'diamond';
+  /** Text in the middle of the shape. It wraps and shrinks to fit. */
+  readonly label?: string;
 }
 
 export interface TextShape extends ShapeBase, Rect {
@@ -43,12 +45,16 @@ export type AttachableShape = BoxShape | TextShape;
 export type ShapeLookup = (id: ShapeId) => Shape | undefined;
 
 export const LINE_HEIGHT = 1.25;
+export const fontSizeFor = (strokeWidth: number): number => 12 + strokeWidth * 4;
 
 export const isLine = (shape: Shape): shape is LineShape =>
   shape.kind === 'line' || shape.kind === 'arrow' || shape.kind === 'connector';
 
 export const isStroke = (shape: Shape): shape is StrokeShape =>
   shape.kind === 'pen' || shape.kind === 'highlighter';
+
+export const isBox = (shape: Shape | undefined): shape is BoxShape =>
+  isAttachable(shape) && shape.kind !== 'text';
 
 export const isAttachable = (shape: Shape | undefined): shape is AttachableShape =>
   shape !== undefined && !isLine(shape) && !isStroke(shape);
@@ -132,6 +138,12 @@ export function shapeBounds(shape: Shape, lookup: ShapeLookup): Rect {
 
 export const visualBounds = (shape: Shape, lookup: ShapeLookup): Rect =>
   inflate(shapeBounds(shape, lookup), shape.style.width / 2);
+
+/** The same shape without its label, for example while the label is being edited. */
+export function withLabel(shape: BoxShape, label: string): BoxShape {
+  const { id, kind, style, x, y, w, h } = shape;
+  return { id, kind, style, x, y, w, h, ...(label !== '' && { label }) };
+}
 
 const mapEnd = (end: LineEnd, map: (p: Point) => Point): LineEnd =>
   'point' in end ? { point: map(end.point) } : end;

@@ -18,6 +18,11 @@ export const parseCommands = (argv: readonly string[]): AppCommand[] =>
     return command ? [command] : [];
   });
 
+type Environment = Readonly<Record<string, string | undefined>>;
+
+export const isWaylandSession = (env: Environment): boolean =>
+  env['XDG_SESSION_TYPE'] === 'wayland' || Boolean(env['WAYLAND_DISPLAY']);
+
 /**
  * Arguments to restart with when a Wayland session should go through XWayland, or null.
  * Native Wayland windows can't stay on top or choose their position, and Electron picks its
@@ -26,10 +31,9 @@ export const parseCommands = (argv: readonly string[]): AppCommand[] =>
 export function xwaylandArguments(
   platform: NodeJS.Platform,
   argv: readonly string[],
-  env: Readonly<Record<string, string | undefined>>,
+  env: Environment,
 ): string[] | null {
-  const isWayland = env['XDG_SESSION_TYPE'] === 'wayland' || Boolean(env['WAYLAND_DISPLAY']);
   const isChosen = argv.some((argument) => argument.startsWith('--ozone-platform'));
-  if (platform !== 'linux' || !isWayland || !env['DISPLAY'] || isChosen) return null;
+  if (platform !== 'linux' || !isWaylandSession(env) || !env['DISPLAY'] || isChosen) return null;
   return [...argv.slice(1), '--ozone-platform=x11'];
 }

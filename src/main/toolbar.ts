@@ -3,10 +3,18 @@ import { screen } from 'electron';
 import type { Point, Rect, Size } from '../engine';
 import { CHANNELS } from '../shared/api';
 import type { AppState, DragPhase, Orientation, PopoverSide } from '../shared/model';
-import { defaultPosition, keepInside, popoverSide, resizeFrom } from './toolbarPlacement';
+import {
+  defaultPosition,
+  edgePosition,
+  keepInside,
+  popoverSide,
+  resizeFrom,
+} from './toolbarPlacement';
 import { createWindow, keepOnTop } from './windows';
 
 const INITIAL_SIZE: Size = { w: 640, h: 60 };
+
+type Placement = 'default' | 'saved' | 'edge';
 
 const toRect = ({ x, y, width, height }: Rectangle): Rect => ({ x, y, w: width, h: height });
 
@@ -19,7 +27,8 @@ export class Toolbar {
   readonly window: BrowserWindow;
   #bounds: Rect;
   #side: PopoverSide;
-  #isPlaced: boolean;
+  /** Where the bar goes once its page has reported a size that fits the placement. */
+  #placement: Placement | null;
   #grab: Point | null = null;
 
   constructor(
@@ -27,7 +36,7 @@ export class Toolbar {
     private orientation: Orientation,
     private readonly events: { onMoved: (position: Point) => void; onSide: () => void },
   ) {
-    this.#isPlaced = position !== null;
+    this.#placement = position ? 'saved' : 'default';
     const area = toRect(screen.getPrimaryDisplay().workArea);
     this.#bounds = { ...(position ?? defaultPosition(area, INITIAL_SIZE)), ...INITIAL_SIZE };
     this.#side = popoverSide(this.#bounds, this.#area(), orientation);
@@ -69,16 +78,43 @@ export class Toolbar {
   }
 
   setOrientation(orientation: Orientation): void {
+    if (orientation === this.orientation) return;
     this.orientation = orientation;
-    this.#updateSide();
+    // Turning in place would drop the bar onto the middle of the screen.
+    this.#placement = 'edge';
   }
 
   resize(size: Size): void {
-    const next = this.#isPlaced
-      ? resizeFrom(this.#bounds, size, this.#side, this.orientation)
-      : { ...defaultPosition(this.#area(), size), ...size };
-    this.#isPlaced = true;
-    this.#setBounds(keepInside(next, this.#area()));
+    const isTurned = this.orientation === 'vertical' ? size.h > size.w : size.w > size.h;
+    // The page reports once more in the old direction before it turns.
+    if (this.#placement === 'edge' && !isTurned) return;
+    const placement = this.#placement;
+    this.#placement = null;
+    const area = this.#area();
+    const next = keepInside(this.#place(placement, size, area), area);
+    if (this.#grab) {
+      // Keep the paw under the cursor when a popover closes at the start of a drag.
+      this.#grab = {
+        x: this.#grab.x - (next.x - this.#bounds.x),
+        y: this.#grab.y - (next.y - this.#bounds.y),
+      };
+    }
+    this.#setBounds(next);
+    if (placement) this.#updateSide();
+    if (placement === 'edge') this.events.onMoved({ x: next.x, y: next.y });
+  }
+
+  #place(placement: Placement | null, size: Size, area: Rect): Rect {
+    switch (placement) {
+      case 'default':
+        return { ...defaultPosition(area, size), ...size };
+      case 'saved':
+        return { ...this.#bounds, ...size };
+      case 'edge':
+        return { ...edgePosition(this.#bounds, area, size, this.orientation), ...size };
+      case null:
+        return resizeFrom(this.#bounds, size, this.#side, this.orientation);
+    }
   }
 
   drag(phase: DragPhase): void {
@@ -97,7 +133,7 @@ export class Toolbar {
     }
   }
 
-  /** Brings the toolbar back when the display it was on goes away. */
+  /** Brings the toolbar back when the display it was on changes or goes away. */
   ensureVisible(): void {
     this.#setBounds(keepInside(this.#bounds, this.#area()));
     this.#updateSide();

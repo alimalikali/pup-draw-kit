@@ -2,11 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseCommands, xwaylandArguments } from '../../../src/main/cli';
+import { isWaylandSession, parseCommands, xwaylandArguments } from '../../../src/main/cli';
 import { HotkeyManager } from '../../../src/main/hotkeys';
 import {
   accelerator,
   commandSchema,
+  diagramSchema,
   regionSchema,
   settingsFileSchema,
   settingsPatchSchema,
@@ -16,9 +17,11 @@ import { SettingsStore } from '../../../src/main/settingsStore';
 import {
   defaultPosition,
   keepInside,
+  edgePosition,
   popoverSide,
   resizeFrom,
 } from '../../../src/main/toolbarPlacement';
+import { shortcutKey, toolForKey } from '../../../src/renderer/overlay/keys';
 import { formatAccelerator, toAccelerator } from '../../../src/shared/accelerator';
 import type { HotkeyAction } from '../../../src/shared/model';
 import { DEFAULT_SETTINGS } from '../../../src/shared/model';
@@ -35,6 +38,11 @@ describe('command line', () => {
     for (const command of parseCommands([...all, '--screenshot-full', '--settings', '--quit'])) {
       expect(commandSchema.safeParse(command).success).toBe(true);
     }
+  });
+
+  it('recognises a Wayland session behind XWayland', () => {
+    expect(isWaylandSession({ XDG_SESSION_TYPE: 'wayland' })).toBe(true);
+    expect(isWaylandSession({ XDG_SESSION_TYPE: 'x11' })).toBe(false);
   });
 
   it('restarts in XWayland once, and only where that helps', () => {
@@ -97,6 +105,26 @@ describe('hotkeys', () => {
   });
 });
 
+describe('keys while drawing', () => {
+  it.each([
+    ['r', 'KeyR', 'r'],
+    ['R', 'KeyR', 'r'],
+    ['ق', 'KeyR', 'r'],
+    ['я', 'KeyZ', 'z'],
+    ['१', 'Digit1', '1'],
+    ['z', 'KeyY', 'z'],
+    ['é', 'Slash', 'é'],
+    ['Enter', 'Enter', 'enter'],
+  ])('reads %s on %s as %s', (key, code, expected) => {
+    expect(shortcutKey({ key, code })).toBe(expected);
+  });
+
+  it('finds tools by letter', () => {
+    expect(toolForKey('r')).toBe('rectangle');
+    expect(toolForKey('w')).toBeUndefined();
+  });
+});
+
 describe('accelerators', () => {
   const press = (code: string, keys: Partial<Record<'ctrl' | 'alt' | 'shift' | 'meta', true>>) => ({
     code,
@@ -149,6 +177,12 @@ describe('message schemas', () => {
     expect(regionSchema.safeParse(region(10)).success).toBe(true);
     expect(regionSchema.safeParse(region(0)).success).toBe(false);
     expect(regionSchema.safeParse(region(Number.NaN)).success).toBe(false);
+  });
+
+  it('limits the size of a copied diagram', () => {
+    expect(diagramSchema.safeParse('flowchart LR').success).toBe(true);
+    expect(diagramSchema.safeParse('').success).toBe(false);
+    expect(diagramSchema.safeParse('x'.repeat(200_001)).success).toBe(false);
   });
 
   it('never lets a window choose the screenshot folder itself', () => {
@@ -246,6 +280,20 @@ describe('toolbar placement', () => {
     const position = defaultPosition(area, size);
     expect(position).toEqual({ x: 500, y: 826 });
     expect(keepInside({ x: -50, y: 5000, ...size }, area)).toEqual({ x: 0, y: 850, ...size });
+  });
+
+  it('snaps a turned bar to the nearest edge', () => {
+    const wide = { w: 600, h: 50 };
+    const tall = { w: 50, h: 600 };
+    const at = (x: number, y: number) => ({ x: area.x + x, y: area.y + y, ...wide });
+    const left = edgePosition(at(0, 300), area, tall, 'vertical');
+    const right = edgePosition(at(area.w - 600, 300), area, tall, 'vertical');
+    expect(left.x - area.x).toBe(area.x + area.w - (right.x + tall.w));
+    expect(left.x).toBeLessThan(right.x);
+    const top = edgePosition(at(0, 0), area, wide, 'horizontal');
+    const bottom = edgePosition(at(0, area.h - 50), area, wide, 'horizontal');
+    expect(top.y - area.y).toBe(area.y + area.h - (bottom.y + wide.h));
+    expect(top.y).toBeLessThan(bottom.y);
   });
 
   it('opens popovers towards the middle and keeps the bar still', () => {

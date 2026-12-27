@@ -1,10 +1,12 @@
 import type { EphemeralStroke } from './ephemeral';
 import type { Point, Rect } from './geometry';
 import { boxOutline } from './hitTest';
+import type { LabelLayout } from './label';
+import { layoutLabel } from './label';
 import type { Handle } from './selection';
 import { HANDLE_RADIUS } from './selection';
-import type { Segment, Shape, ShapeLookup } from './shapes';
-import { isLine, isStroke, LINE_HEIGHT, resolveLine } from './shapes';
+import type { BoxShape, Segment, Shape, ShapeLookup } from './shapes';
+import { isBox, isLine, isStroke, LINE_HEIGHT, resolveLine } from './shapes';
 
 /** The part of the Canvas 2D API the engine draws with. A real 2D context satisfies it. */
 export interface Surface {
@@ -37,6 +39,7 @@ export interface Surface {
   fill(): void;
   strokeRect(x: number, y: number, w: number, h: number): void;
   fillText(text: string, x: number, y: number): void;
+  measureText(text: string): { readonly width: number };
   setLineDash(segments: number[]): void;
 }
 
@@ -104,6 +107,29 @@ function drawLine(surface: Surface, { start, end }: Segment, width: number, head
   surface.fill();
 }
 
+/** Shapes never change in place, so a layout stays valid for as long as its shape exists. */
+const layouts = new WeakMap<BoxShape, LabelLayout>();
+
+function drawLabel(surface: Surface, shape: BoxShape, label: string): void {
+  let layout = layouts.get(shape);
+  if (!layout) {
+    layout = layoutLabel(shape, label, (text, fontSize) => {
+      surface.font = fontOf(fontSize);
+      return surface.measureText(text).width;
+    });
+    layouts.set(shape, layout);
+  }
+  const { lines, fontSize, area } = layout;
+  const lineHeight = fontSize * LINE_HEIGHT;
+  const top = area.y + (area.h - lines.length * lineHeight) / 2;
+  surface.font = fontOf(fontSize);
+  surface.textBaseline = 'middle';
+  lines.forEach((line, i) => {
+    const x = area.x + (area.w - surface.measureText(line).width) / 2;
+    surface.fillText(line, x, top + (i + 0.5) * lineHeight);
+  });
+}
+
 export function drawShape(surface: Surface, shape: Shape, lookup: ShapeLookup): void {
   const { color, width, opacity } = shape.style;
   surface.save();
@@ -143,6 +169,7 @@ export function drawShape(surface: Surface, shape: Shape, lookup: ShapeLookup): 
     surface.closePath();
     surface.stroke();
   }
+  if (isBox(shape) && shape.label) drawLabel(surface, shape, shape.label);
   surface.restore();
 }
 

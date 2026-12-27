@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoxShape, EphemeralStroke, Shape, StrokeShape, Style } from '../../../src/engine';
 import {
-  AddShape,
+  AddShapes,
   distanceToPolyline,
   distanceToSegment,
   EphemeralInk,
@@ -127,7 +127,7 @@ describe('scene and history', () => {
     const scene = new Scene();
     const history = new History(scene, 2);
     for (const kind of ['rectangle', 'ellipse', 'diamond'] as const) {
-      history.execute(new AddShape(boxShape(kind)));
+      history.execute(new AddShapes([boxShape(kind)]));
     }
     expect([history.undo(), history.undo(), history.undo()]).toEqual([true, true, false]);
     expect(scene.size).toBe(1);

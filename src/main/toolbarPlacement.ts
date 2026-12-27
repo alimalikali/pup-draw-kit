@@ -8,6 +8,19 @@ export const defaultPosition = (area: Rect, size: Size): Point => ({
   y: Math.round(area.y + area.h - size.h - MARGIN),
 });
 
+/** The middle of the nearest side for a vertical bar, and of the top or bottom for a horizontal one. */
+export function edgePosition(from: Rect, area: Rect, size: Size, orientation: Orientation): Point {
+  const isPastMiddle = popoverSide(from, area, orientation) === 'before';
+  if (orientation === 'horizontal') {
+    const bottom = defaultPosition(area, size);
+    return isPastMiddle ? bottom : { x: bottom.x, y: Math.round(area.y + MARGIN) };
+  }
+  return {
+    x: Math.round(isPastMiddle ? area.x + area.w - size.w - MARGIN : area.x + MARGIN),
+    y: Math.round(area.y + (area.h - size.h) / 2),
+  };
+}
+
 export const keepInside = (bounds: Rect, area: Rect): Rect => ({
   ...bounds,
   x: Math.round(Math.max(area.x, Math.min(bounds.x, area.x + area.w - bounds.w))),

@@ -6,11 +6,11 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { _electron, test as base, expect } from '@playwright/test';
 import type { Settings } from '../../src/shared/model';
 
-const xdotool = (...args: (string | number)[]): string =>
+export const xdotool = (...args: (string | number)[]): string =>
   execFileSync('xdotool', args.map(String), { encoding: 'utf8' });
 
 /** The title of the window that receives the keyboard. */
@@ -77,6 +77,18 @@ export class RunningApp {
     await expect.poll(async () => (await this.bounds('overlay'))?.isVisible).toBe(true);
     await expect.poll(() => overlay.evaluate(() => document.hasFocus())).toBe(true);
     return overlay;
+  }
+
+  /** The middle of a part of the toolbar, in screen pixels. */
+  async toolbarPoint(find: (toolbar: Page) => Locator): Promise<[number, number]> {
+    const part = find(await this.page('toolbar'));
+    await expect(part).toBeVisible();
+    const [box, bounds] = [await part.boundingBox(), await this.bounds('toolbar')];
+    if (!box || !bounds) throw new Error('The toolbar is missing');
+    return [
+      Math.round(bounds.x + box.x + box.width / 2),
+      Math.round(bounds.y + box.y + box.height / 2),
+    ];
   }
 
   settings(): Settings {

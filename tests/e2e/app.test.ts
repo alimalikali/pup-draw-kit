@@ -3,17 +3,19 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import electronPath from 'electron';
 import type { AppCommand } from '../../src/shared/model';
-import { DEFAULT_SETTINGS } from '../../src/shared/model';
+import { DEFAULT_SETTINGS, PALETTE } from '../../src/shared/model';
 import type { RunningApp } from './desktop';
-import { BystanderWindow, expect, focusedWindow, inkPixels, input, test } from './desktop';
+import { BystanderWindow, expect, focusedWindow, inkPixels, input, test, xdotool } from './desktop';
 
 test('starts with a toolbar and locked-down windows', async ({ launch }) => {
   const app = await launch();
   const toolbar = await app.page('toolbar');
-  await expect(toolbar.getByRole('button', { name: 'Click through' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expect(toolbar.getByRole('button', { name: 'Start drawing' })).toBeVisible();
+  await expect(toolbar.getByRole('note')).toContainText('Ctrl + Alt + A to draw');
+  await input.key('ctrl+alt+a');
+  await expect(toolbar.getByRole('button', { name: 'Stop drawing' })).toBeVisible();
+  await input.key('Escape');
+  await expect(toolbar.getByRole('note')).toHaveCount(0);
   const exposed = await toolbar.evaluate(() => ({
     node: 'process' in window || 'require' in window,
     api: Object.keys(window.pup).sort(),
@@ -76,10 +78,9 @@ test('lets clicks through while ink stays visible, and keeps the toolbar usable'
     expect(await inkPixels(overlay)).toBeGreaterThan(500);
 
     const toolbar = await app.page('toolbar');
-    const bounds = await app.bounds('toolbar');
-    const clear = await toolbar.getByRole('button', { name: 'Clear all' }).boundingBox();
-    if (!bounds || !clear) throw new Error('The toolbar is missing');
-    await input.click(bounds.x + clear.x + 10, bounds.y + clear.y + 10);
+    await input.click(
+      ...(await app.toolbarPoint((page) => page.getByRole('button', { name: 'Clear all' }))),
+    );
     expect(await inkPixels(overlay)).toBe(0);
     expect((await app.bounds('overlay'))?.isVisible).toBe(false);
 
@@ -92,6 +93,128 @@ test('lets clicks through while ink stays visible, and keeps the toolbar usable'
   }
 });
 
+test('draws again while older ink is still on the screen', async ({ launch }) => {
+  const app = await launch();
+  const overlay = await app.startDrawing();
+  await input.drag([200, 200], [300, 260], [400, 200]);
+  const one = await inkPixels(overlay);
+  await input.key('Escape');
+  await app.startDrawing();
+  await input.drag([200, 400], [300, 460], [400, 400]);
+  expect(await inkPixels(overlay)).toBeGreaterThan(one * 1.8);
+});
+
+test('gives the desktop back when the overlay crashes or is closed', async ({ launch }) => {
+  const bystander = new BystanderWindow('400x300+100+100');
+  try {
+    const app = await launch();
+    const toolbar = await app.page('toolbar');
+    const overlay = await app.startDrawing();
+    await input.drag([200, 200], [300, 260], [400, 200]);
+    const ink = await inkPixels(overlay);
+    await app.electron.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().includes('/overlay/'))
+        ?.close();
+    });
+    await expect(toolbar.getByRole('button', { name: 'Start drawing' })).toBeVisible();
+    expect(await inkPixels(overlay)).toBe(ink);
+
+    await app.startDrawing();
+    await app.electron.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().includes('/overlay/'))
+        ?.webContents.forcefullyCrashRenderer();
+    });
+    await expect(toolbar.getByRole('button', { name: 'Start drawing' })).toBeVisible();
+    await input.click(300, 250);
+    expect(bystander.clicks).toBe(1);
+
+    await input.key('ctrl+alt+a');
+    await expect.poll(async () => (await app.bounds('overlay'))?.isVisible).toBe(true);
+  } finally {
+    bystander.close();
+  }
+});
+
+test('keeps labels in their boxes and joins the next box', async ({ launch }) => {
+  const app = await launch();
+  const overlay = await app.startDrawing();
+  const field = overlay.locator('textarea');
+  await input.key('r');
+  await input.drag([200, 200], [300, 260], [360, 280]);
+  await input.key('Return');
+  await expect(field).toHaveAccessibleName('Label');
+  await input.type('rope');
+  await expect(field).toHaveValue('rope');
+  await input.key('Return');
+  await expect(field).toHaveCount(0);
+
+  await input.key('c');
+  await input.drag([280, 240], [400, 240], [600, 240]);
+  await expect(field).toBeFocused();
+  await input.type('bat');
+  // A click elsewhere keeps the label.
+  await input.click(900, 600);
+  await input.key('Escape');
+
+  const toolbar = await app.page('toolbar');
+  await toolbar.getByRole('button', { name: 'More' }).click();
+  await toolbar.getByRole('button', { name: 'Copy diagram as Mermaid' }).click();
+  await expect
+    .poll(() => app.electron.evaluate(({ clipboard }) => clipboard.readText()))
+    .toBe('```mermaid\nflowchart LR\n  n1["rope"]\n  n2["bat"]\n  n1 --> n2\n```\n');
+});
+
+test('changes colour and board from the keyboard, on any layout', async ({ launch }) => {
+  const app = await launch();
+  const overlay = await app.startDrawing();
+  const state = () => overlay.evaluate(() => window.pup.getState());
+  await input.key('3');
+  await expect.poll(async () => (await state()).style.color).toBe(PALETTE[2]);
+  await input.key('w');
+  await expect(overlay.locator('body')).toHaveAttribute('data-board', 'white');
+  await input.key('w');
+  await expect(overlay.locator('body')).toHaveAttribute('data-board', 'none');
+  await overlay.evaluate(() =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ق', code: 'KeyR' })),
+  );
+  await expect.poll(async () => (await state()).tool).toBe('rectangle');
+});
+
+test('tidies a rough stroke when the mouse rests', async ({ launch }) => {
+  const app = await launch();
+  const overlay = await app.startDrawing();
+  xdotool('mousemove', 200, 300, 'mousedown', 1);
+  for (let x = 220; x <= 500; x += 20) xdotool('mousemove', x, 300 + ((x / 20) % 2) * 3);
+  await overlay.waitForTimeout(700);
+  xdotool('mouseup', 1);
+  await overlay.waitForTimeout(200);
+  const straight = await inkPixels(overlay);
+  await input.key('ctrl+z');
+  const rough = await inkPixels(overlay);
+  expect(rough).toBeGreaterThan(0);
+  expect(rough).not.toBe(straight);
+  await input.key('ctrl+z');
+  expect(await inkPixels(overlay)).toBe(0);
+});
+
+test('brings the toolbar back when the screen gets smaller', async ({ launch }) => {
+  const app = await launch();
+  await app.electron.evaluate(({ screen }) => {
+    const smaller = { x: 0, y: 0, width: 1024, height: 600 };
+    const display = { ...screen.getPrimaryDisplay(), workArea: smaller, bounds: smaller };
+    screen.getDisplayMatching = () => display;
+    screen.emit('display-metrics-changed', {}, display, ['bounds']);
+  });
+  await expect
+    .poll(async () => {
+      const bar = await app.bounds('toolbar');
+      return bar && bar.x + bar.width <= 1024 && bar.y + bar.height <= 600;
+    })
+    .toBe(true);
+});
+
 test('keeps whiteboard drawings apart from the screen', async ({ launch }) => {
   const app = await launch();
   const overlay = await app.startDrawing();
@@ -101,6 +224,9 @@ test('keeps whiteboard drawings apart from the screen', async ({ launch }) => {
   await toolbar.getByRole('button', { name: 'Whiteboard' }).click();
   await expect(overlay.locator('body')).toHaveAttribute('data-board', 'white');
   expect(await inkPixels(overlay)).toBe(0);
+  const size = await overlay.evaluate(() => [innerWidth, innerHeight] as const);
+  expect(size[0]).toBeGreaterThanOrEqual(1600);
+  expect(size[1]).toBeGreaterThanOrEqual(900);
   await input.key('Escape');
   await expect(overlay.locator('body')).toHaveAttribute('data-board', 'none');
   expect(await inkPixels(overlay)).toBeGreaterThan(500);
@@ -118,23 +244,21 @@ test('fading ink disappears by itself and then frees the overlay', async ({ laun
 
 test('moves, collapses and remembers the toolbar', async ({ launch }) => {
   const first = await launch();
-  const before = await first.bounds('toolbar');
-  if (!before) throw new Error('The toolbar is missing');
-  await input.drag(
-    [before.x + 22, before.y + 26],
-    [before.x + 60, before.y - 100],
-    [before.x + 122, before.y - 474],
-  );
+  const paw = () => first.toolbarPoint((page) => page.getByTitle('Drag to move'));
+  const [x, y] = await paw();
+  await input.drag([x, y], [x + 60, y - 100], [x + 100, y - 500]);
+  const [movedX, movedY] = await paw();
+  expect(Math.abs(movedX - (x + 100))).toBeLessThanOrEqual(1);
+  expect(Math.abs(movedY - (y - 500))).toBeLessThanOrEqual(1);
   const after = await first.bounds('toolbar');
-  expect(after).toMatchObject({ x: before.x + 100, y: before.y - 500 });
   const toolbar = await first.page('toolbar');
   await toolbar.getByRole('button', { name: 'More' }).click();
   await toolbar.getByRole('button', { name: 'Collapse toolbar' }).click();
-  await expect.poll(async () => (await first.bounds('toolbar'))?.width).toBeLessThan(200);
+  await expect.poll(async () => (await first.bounds('toolbar'))?.width).toBeLessThan(500);
   await first.close();
 
   const second = await launch();
-  await expect.poll(async () => (await second.bounds('toolbar'))?.width).toBeLessThan(200);
+  await expect.poll(async () => (await second.bounds('toolbar'))?.width).toBeLessThan(500);
   expect(await second.bounds('toolbar')).toMatchObject({ x: after?.x, y: after?.y });
 });
 
@@ -184,6 +308,22 @@ test.describe('screenshots', () => {
       expect(sizes.map(({ width, height }) => `${width}x${height}`)).toContain('1600x900');
     });
   }
+
+  test('work while older ink is on the screen, and a hotkey cancels them', async ({ launch }) => {
+    const app = await launch();
+    const overlay = await app.startDrawing();
+    await input.drag([200, 200], [300, 260], [400, 200]);
+    await input.key('Escape');
+    const picker = overlay.locator('.region');
+    for (const key of ['ctrl+alt+a', 'ctrl+alt+s', 'Escape']) {
+      await input.key('ctrl+alt+s');
+      await expect(picker).toBeVisible();
+      await input.key(key);
+      await expect(picker).toHaveCount(0);
+      await expect.poll(async () => (await app.bounds('toolbar'))?.isVisible).toBe(true);
+    }
+    expect(await inkPixels(overlay)).toBeGreaterThan(500);
+  });
 
   test('can be cancelled', async ({ launch }) => {
     const app = await launch();

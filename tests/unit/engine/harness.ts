@@ -14,6 +14,7 @@ export function createEditor() {
     }),
     createId: () => `s${++nextId}`,
     requestText: (request) => requests.push(request),
+    restyleText: (request) => requests.push(request),
     onChange: (change) => changes.push(change),
   });
 
