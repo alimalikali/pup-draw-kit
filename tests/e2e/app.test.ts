@@ -12,7 +12,7 @@ test('starts with a toolbar and locked-down windows', async ({ launch }) => {
   const toolbar = await app.page('toolbar');
   await expect(toolbar.getByRole('button', { name: 'Start drawing' })).toBeVisible();
   await expect(toolbar.getByRole('note')).toContainText('Ctrl + Alt + A to draw');
-  await input.key('ctrl+alt+a');
+  await app.startDrawing();
   await expect(toolbar.getByRole('button', { name: 'Stop drawing' })).toBeVisible();
   await input.key('Escape');
   await expect(toolbar.getByRole('note')).toHaveCount(0);
