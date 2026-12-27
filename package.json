@@ -1,7 +1,7 @@
 {
   "name": "pup-draw-kit",
   "productName": "Pup Draw Kit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Draw over anything on your screen. Local-only screen annotation for Linux, Windows and macOS.",
   "license": "MIT",
   "author": "Ali Malik <120954882+alimalikali@users.noreply.github.com>",
